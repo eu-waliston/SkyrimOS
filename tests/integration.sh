@@ -1,5 +1,5 @@
 #!/bin/sh
-set -eu
+set -eux
 
 SHELL_BIN="./skyrim-shell"
 TMP_DIR="$(mktemp -d)"
