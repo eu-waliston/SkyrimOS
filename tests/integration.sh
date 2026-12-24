@@ -39,7 +39,7 @@ printf '%s\n' \
 grep -Fq 'pipeline inválido' "$ERRORS"
 
 # spawn só confirma sucesso depois que execvp() realmente funciona.
-SPAWN_OUTPUT=$(printf '%s\n' 'spawn sleep 30' 'exit' | "$SHELL_BIN" | sed -E 's/\\x1B\\[[0-9;]*m//g')
+SPAWN_OUTPUT=$(printf '%s\n' 'spawn sleep 30' 'exit' | "$SHELL_BIN" | sed -E 's/\x1B\[[0-9;]*m//g')
 DAEMON_PID=$(printf '%s\n' "$SPAWN_OUTPUT" |
     sed -n 's/.*Daemon iniciado: PID \([0-9][0-9]*\).*/\1/p')
 [ -n "$DAEMON_PID" ]
