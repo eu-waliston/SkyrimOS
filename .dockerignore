@@ -1,0 +1,9 @@
+.git
+.github
+.vscode
+.idea
+*.o
+*.a
+*.log
+skyrim-init
+skyrim-shell

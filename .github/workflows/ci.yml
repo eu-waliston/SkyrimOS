@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "fix/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile with strict warnings
+        run: make clean all
+
+      - name: Integration tests
+        run: make test
+
+      - name: Build Docker image
+        run: docker build -t skyrim-os:ci .
+
+      - name: Container smoke test
+        run: |
+          printf 'echo "SkyrimOS container OK"\nexit\n' |
+            docker run --rm -i skyrim-os:ci | tee /tmp/skyrim-container.log
+          grep -F 'SkyrimOS container OK' /tmp/skyrim-container.log
+
+      - name: Graceful Docker stop
+        run: |
+          container_id=$(docker run -d -i skyrim-os:ci)
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          timeout 10s docker stop --time 5 "$container_id"
+          test "$(docker inspect -f '{{.State.Running}}' "$container_id")" = "false"
