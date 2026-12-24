@@ -1,0 +1,5 @@
+/skyrim-init
+/skyrim-shell
+*.o
+*.a
+*.log

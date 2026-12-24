@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <time.h>
 #include <dirent.h>
 #include <signal.h>
@@ -80,16 +81,51 @@ int cmd_ls(int argc, char **argv) {
     return 0;
 }
 
-int cmd_cat(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: cat <arquivo...>\n"); return 1; }
-    for (int i = 1; i < argc; i++) {
-        FILE *f = fopen(argv[i], "r");
-        if (!f) { fprintf(stderr, C_RED "cat:" C_RESET " %s: %s\n", argv[i], strerror(errno)); continue; }
-        char buf[4096]; size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) fwrite(buf, 1, n, stdout);
-        fclose(f);
+int cmd_cat(int argc, char **argv)
+{
+    int failed = 0;
+    char buffer[4096];
+    size_t amount;
+
+    if (argc < 2) {
+        while ((amount = fread(buffer, 1, sizeof(buffer), stdin)) > 0) {
+            if (fwrite(buffer, 1, amount, stdout) != amount) {
+                perror("cat: stdout");
+                return 1;
+            }
+        }
+        if (ferror(stdin)) {
+            perror("cat: stdin");
+            return 1;
+        }
+        return fflush(stdout) == 0 ? 0 : 1;
     }
-    return 0;
+
+    for (int i = 1; i < argc; i++) {
+        FILE *file = fopen(argv[i], "rb");
+        if (!file) {
+            fprintf(stderr, C_RED "cat:" C_RESET " %s: %s\n",
+                    argv[i], strerror(errno));
+            failed = 1;
+            continue;
+        }
+
+        while ((amount = fread(buffer, 1, sizeof(buffer), file)) > 0) {
+            if (fwrite(buffer, 1, amount, stdout) != amount) {
+                perror("cat: stdout");
+                failed = 1;
+                break;
+            }
+        }
+        if (ferror(file)) {
+            fprintf(stderr, "cat: %s: %s\n", argv[i], strerror(errno));
+            failed = 1;
+        }
+        if (fclose(file) != 0)
+            failed = 1;
+    }
+
+    return fflush(stdout) == 0 ? failed : 1;
 }
 
 int cmd_echo(int argc, char **argv) {
@@ -101,20 +137,40 @@ int cmd_echo(int argc, char **argv) {
     return 0;
 }
 
-int cmd_mkdir(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: mkdir <dir...>\n"); return 1; }
-    for (int i = 1; i < argc; i++)
-        if (mkdir(argv[i], 0755) != 0)
-            fprintf(stderr, C_RED "mkdir:" C_RESET " %s: %s\n", argv[i], strerror(errno));
-    return 0;
+int cmd_mkdir(int argc, char **argv)
+{
+    if (argc < 2) {
+        fprintf(stderr, "uso: mkdir <diretório...>\n");
+        return 2;
+    }
+
+    int failed = 0;
+    for (int i = 1; i < argc; i++) {
+        if (mkdir(argv[i], 0755) != 0) {
+            fprintf(stderr, C_RED "mkdir:" C_RESET " %s: %s\n",
+                    argv[i], strerror(errno));
+            failed = 1;
+        }
+    }
+    return failed;
 }
 
-int cmd_rm(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: rm <arquivo...>\n"); return 1; }
-    for (int i = 1; i < argc; i++)
-        if (unlink(argv[i]) != 0 && rmdir(argv[i]) != 0)
-            fprintf(stderr, C_RED "rm:" C_RESET " %s: %s\n", argv[i], strerror(errno));
-    return 0;
+int cmd_rm(int argc, char **argv)
+{
+    if (argc < 2) {
+        fprintf(stderr, "uso: rm <caminho...>\n");
+        return 2;
+    }
+
+    int failed = 0;
+    for (int i = 1; i < argc; i++) {
+        if (unlink(argv[i]) != 0 && rmdir(argv[i]) != 0) {
+            fprintf(stderr, C_RED "rm:" C_RESET " %s: %s\n",
+                    argv[i], strerror(errno));
+            failed = 1;
+        }
+    }
+    return failed;
 }
 
 int cmd_pwd(int, char **) {
@@ -207,44 +263,166 @@ int cmd_hostname(int argc, char **argv) {
     return 0;
 }
 
-int cmd_kill(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: kill <pid>\n"); return 1; }
-    pid_t pid = atoi(argv[1]);
-    if (kill(pid, SIGTERM) != 0) {
-        fprintf(stderr, C_RED "kill:" C_RESET " %s: %s\n", argv[1], strerror(errno));
+int cmd_kill(int argc, char **argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "uso: kill <pid>\n");
+        return 2;
+    }
+
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(argv[1], &end, 10);
+    if (errno == ERANGE || end == argv[1] || *end != '\0' ||
+        value <= 1 || value > INT_MAX) {
+        fprintf(stderr, "kill: PID inválido: %s\n", argv[1]);
+        return 2;
+    }
+
+    if (kill((pid_t)value, SIGTERM) != 0) {
+        fprintf(stderr, C_RED "kill:" C_RESET " %s: %s\n",
+                argv[1], strerror(errno));
         return 1;
     }
     return 0;
 }
 
-int cmd_spawn(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: spawn <programa> [args...]\n"); return 1; }
-    int pfd[2]; pipe(pfd);
-    pid_t pid = fork();
-    if (pid == 0) {
-        close(pfd[0]);
-        setsid();
-        pid_t pid2 = fork();
-        if (pid2 == 0) {
-            close(pfd[1]);
-            int dn = open("/dev/null", O_RDWR);
-            if (dn >= 0) {
-                dup2(dn, 0); dup2(dn, 1); dup2(dn, 2);
-                if (dn > 2) close(dn);
-            }
-            execvp(argv[1], &argv[1]);
-            _exit(127);
-        }
-        write(pfd[1], &pid2, sizeof(pid2));
-        close(pfd[1]);
-        _exit(0);
+int cmd_spawn(int argc, char **argv)
+{
+    if (argc < 2) {
+        fprintf(stderr, "uso: spawn <programa> [argumentos...]\n");
+        return 2;
     }
-    close(pfd[1]);
-    pid_t daemon_pid = 0;
-    read(pfd[0], &daemon_pid, sizeof(daemon_pid));
-    close(pfd[0]);
-    waitpid(pid, NULL, 0);
-    printf("Daemon iniciado: PID " C_YELLOW "%d" C_RESET " (%s)\n", daemon_pid, argv[1]);
+
+    int pid_pipe[2];
+    int exec_pipe[2];
+    if (pipe2(pid_pipe, O_CLOEXEC) != 0) {
+        perror("spawn: pipe");
+        return 1;
+    }
+    if (pipe2(exec_pipe, O_CLOEXEC) != 0) {
+        int saved = errno;
+        close(pid_pipe[0]);
+        close(pid_pipe[1]);
+        errno = saved;
+        perror("spawn: pipe");
+        return 1;
+    }
+
+    pid_t intermediate = fork();
+    if (intermediate < 0) {
+        int saved = errno;
+        close(pid_pipe[0]); close(pid_pipe[1]);
+        close(exec_pipe[0]); close(exec_pipe[1]);
+        errno = saved;
+        perror("spawn: fork");
+        return 1;
+    }
+
+    if (intermediate == 0) {
+        close(pid_pipe[0]);
+        close(exec_pipe[0]);
+
+        if (setsid() < 0) {
+            int saved = errno;
+            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            _exit(1);
+        }
+
+        pid_t daemon_pid = fork();
+        if (daemon_pid < 0) {
+            int saved = errno;
+            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            _exit(1);
+        }
+        if (daemon_pid > 0) {
+            (void)write(pid_pipe[1], &daemon_pid, sizeof(daemon_pid));
+            close(pid_pipe[1]);
+            close(exec_pipe[1]);
+            _exit(0);
+        }
+
+        close(pid_pipe[1]);
+
+        struct sigaction action;
+        memset(&action, 0, sizeof(action));
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE, SIGCHLD};
+        for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
+            (void)sigaction(signals[i], &action, NULL);
+
+        sigset_t empty;
+        sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        (void)umask(0);
+
+        if (chdir("/") != 0) {
+            int saved = errno;
+            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            _exit(1);
+        }
+
+        int nullfd = open("/dev/null", O_RDWR);
+        if (nullfd < 0) {
+            int saved = errno;
+            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            _exit(1);
+        }
+
+        for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+            if (dup2(nullfd, fd) < 0) {
+                int saved = errno;
+                (void)write(exec_pipe[1], &saved, sizeof(saved));
+                _exit(1);
+            }
+        }
+        if (nullfd > STDERR_FILENO)
+            close(nullfd);
+
+        execvp(argv[1], &argv[1]);
+        int saved = errno;
+        (void)write(exec_pipe[1], &saved, sizeof(saved));
+        _exit(127);
+    }
+
+    close(pid_pipe[1]);
+    close(exec_pipe[1]);
+
+    pid_t daemon_pid = -1;
+    ssize_t pid_bytes;
+    do {
+        pid_bytes = read(pid_pipe[0], &daemon_pid, sizeof(daemon_pid));
+    } while (pid_bytes < 0 && errno == EINTR);
+    close(pid_pipe[0]);
+
+    while (waitpid(intermediate, NULL, 0) < 0 && errno == EINTR)
+        ;
+
+    int exec_error = 0;
+    ssize_t error_bytes;
+    do {
+        error_bytes = read(exec_pipe[0], &exec_error, sizeof(exec_error));
+    } while (error_bytes < 0 && errno == EINTR);
+    close(exec_pipe[0]);
+
+    if (pid_bytes != (ssize_t)sizeof(daemon_pid) || daemon_pid <= 1) {
+        if (error_bytes == (ssize_t)sizeof(exec_error))
+            errno = exec_error;
+        fprintf(stderr, "spawn: não foi possível iniciar %s: %s\n",
+                argv[1], strerror(errno ? errno : ECHILD));
+        return 1;
+    }
+
+    if (error_bytes == (ssize_t)sizeof(exec_error)) {
+        (void)kill(daemon_pid, SIGTERM);
+        fprintf(stderr, "spawn: não foi possível executar %s: %s\n",
+                argv[1], strerror(exec_error));
+        return 1;
+    }
+
+    printf("Daemon iniciado: PID " C_YELLOW "%ld" C_RESET " (%s)\n",
+           (long)daemon_pid, argv[1]);
     return 0;
 }
 
