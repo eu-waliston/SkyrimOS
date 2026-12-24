@@ -14,8 +14,9 @@ O código demonstra `fork()`, `execvp()`, `waitpid()`, `pipe()`, `dup2()`, `moun
 
 ### Init (PID 1)
 - Confere que está executando como PID 1 antes de operar sobre processos do namespace.
-- Prepara `/proc`, `/sys`, `/tmp` e o diretório `/root`; trata recursos já montados como estado válido.
-- Registra erros de montagem e hostname sem anunciar sucesso falso; o hostname pode ser configurado pelo Docker.
+- Verifica o tipo real de filesystem em `/proc` e `/sys` antes de tentar montar; reutiliza as montagens fornecidas pelo Docker.
+- Usa `/tmp` disponibilizado pelo container, sem exigir `tmpfs` ou `--privileged`.
+- Lê e preserva o hostname configurado pelo Docker, sem tentar alterá-lo dentro do container.
 - Inicia o shell, coleta processos órfãos e limita reinicializações com backoff progressivo.
 - Ao receber SIGTERM, sinaliza os processos do namespace, aguarda um período limitado, escala para SIGKILL e sai para o runtime concluir o encerramento.
 - Um encerramento normal do shell (exit ou EOF) encerra o container em vez de reiniciar o shell indefinidamente.
