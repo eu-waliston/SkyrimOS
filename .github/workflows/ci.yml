@@ -28,8 +28,12 @@ jobs:
       - name: Container smoke test
         run: |
           printf 'echo "SkyrimOS container OK"\nexit\n' |
-            docker run --rm -i skyrim-os:ci | tee /tmp/skyrim-container.log
+            docker run --rm -i skyrim-os:ci 2>&1 | tee /tmp/skyrim-container.log
           grep -F 'SkyrimOS container OK' /tmp/skyrim-container.log
+          if grep -Fq '[ WARN ]' /tmp/skyrim-container.log; then
+            echo "Unexpected boot warning in the default Docker runtime" >&2
+            exit 1
+          fi
 
       - name: Graceful Docker stop
         run: |

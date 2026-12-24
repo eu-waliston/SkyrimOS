@@ -9,12 +9,20 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
 #include "skyrim.h"
 
 #define SHELL_RESTART_LIMIT 5
 #define SHUTDOWN_TIMEOUT_SECONDS 3
+
+#ifndef PROC_SUPER_MAGIC
+#define PROC_SUPER_MAGIC 0x9fa0
+#endif
+#ifndef SYSFS_MAGIC
+#define SYSFS_MAGIC 0x62656572
+#endif
 
 static volatile sig_atomic_t got_sigterm = 0;
 
@@ -49,23 +57,45 @@ static void ensure_dir(const char *path, mode_t mode)
     boot_warn(message);
 }
 
-static void mount_one(const char *source, const char *target,
-                      const char *filesystem, const char *data)
+static int filesystem_matches(const char *target, long expected_type)
 {
+    struct statfs info;
+    return statfs(target, &info) == 0 &&
+           (unsigned long)info.f_type == (unsigned long)expected_type;
+}
+
+static void mount_one(const char *source, const char *target,
+                      const char *filesystem, const char *data,
+                      long expected_type)
+{
+    if (filesystem_matches(target, expected_type)) {
+        char message[160];
+        snprintf(message, sizeof(message),
+                 "%s já está preparado pelo runtime Docker", target);
+        boot_msg(message);
+        return;
+    }
+
     if (mount(source, target, filesystem, 0, data) == 0) {
         char message[128];
         snprintf(message, sizeof(message), "%s montado", target);
         boot_msg(message);
-    } else if (errno == EBUSY) {
-        char message[128];
-        snprintf(message, sizeof(message), "%s já está montado pelo runtime", target);
-        boot_msg(message);
-    } else {
-        char message[256];
-        snprintf(message, sizeof(message), "mount %s falhou: %s",
-                 target, strerror(errno));
-        boot_warn(message);
+        return;
     }
+
+    /* Uma corrida entre statfs() e mount() pode terminar em EBUSY. */
+    if (errno == EBUSY && filesystem_matches(target, expected_type)) {
+        char message[160];
+        snprintf(message, sizeof(message),
+                 "%s já está preparado pelo runtime Docker", target);
+        boot_msg(message);
+        return;
+    }
+
+    char message[256];
+    snprintf(message, sizeof(message), "mount %s falhou: %s",
+             target, strerror(errno));
+    boot_warn(message);
 }
 
 static void mount_filesystems(void)
@@ -76,9 +106,13 @@ static void mount_filesystems(void)
     ensure_dir("/tmp", 01777);
     ensure_dir("/root", 0700);
 
-    mount_one("proc", "/proc", "proc", NULL);
-    mount_one("sysfs", "/sys", "sysfs", NULL);
-    mount_one("tmpfs", "/tmp", "tmpfs", "size=64m");
+    mount_one("proc", "/proc", "proc", NULL, PROC_SUPER_MAGIC);
+    mount_one("sysfs", "/sys", "sysfs", NULL, SYSFS_MAGIC);
+
+    if (access("/tmp", W_OK | X_OK) == 0)
+        boot_msg("Bolsa de Whiterun: /tmp disponível no container");
+    else
+        boot_warn("o diretório /tmp não está acessível para escrita");
 }
 
 static pid_t spawn_shell(void)
@@ -96,9 +130,6 @@ static pid_t spawn_shell(void)
     }
     return pid;
 }
-
-
-
 
 static void signal_namespace_processes(int signal_number)
 {
@@ -159,6 +190,7 @@ static void shutdown_namespace(void)
     while (waitpid(-1, &status, WNOHANG) > 0)
         ;
 }
+
 int main(void)
 {
     if (getpid() != 1) {
@@ -179,23 +211,28 @@ int main(void)
     signal(SIGINT, SIG_IGN);
 
     printf("\n" C_CYAN C_BOLD
-           "========================================\n"
-           "             SKYRIM OS                  \n"
-           "========================================\n"
-           C_RESET "  Version " C_YELLOW SKYRIM_VERSION C_RESET
-           " — Fus Ro Dah!\n\n");
+           "   ____  _            _                ___  ____  \n"
+           "  / ___|| | ___   _ _ __(_)_ __ ___   / _ \\/ ___| \n"
+           "  \\___ \\| |/ / | | | '__| | '_ ` _ \\ | | | \\___ \\ \n"
+           "   ___) |   <| |_| | |  | | | | | | || |_| |___) |\n"
+           "  |____/|_|\\_\\\\__, |_|  |_|_| |_| |_| \\___/|____/ \n"
+           "              |___/                              \n"
+           C_RESET
+           "  Skyrim OS " C_YELLOW SKYRIM_VERSION C_RESET
+           "  —  \"Fus Ro Dah!\"\n\n");
 
     boot_msg("Acordando o Dragonborn...");
     mount_filesystems();
 
-    if (sethostname(SKYRIM_HOSTNAME, strlen(SKYRIM_HOSTNAME)) == 0)
-        boot_msg("Hostname definido: " SKYRIM_HOSTNAME);
-    else {
-        char message[256];
+    char runtime_hostname[256];
+    if (gethostname(runtime_hostname, sizeof(runtime_hostname) - 1) == 0) {
+        runtime_hostname[sizeof(runtime_hostname) - 1] = '\0';
+        char message[320];
         snprintf(message, sizeof(message),
-                 "sethostname negado: %s; use docker run --hostname",
-                 strerror(errno));
-        boot_warn(message);
+                 "Hostname fornecido pelo runtime: %s", runtime_hostname);
+        boot_msg(message);
+    } else {
+        boot_warn("não foi possível consultar o hostname fornecido pelo runtime");
     }
 
     if (setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1) != 0)
