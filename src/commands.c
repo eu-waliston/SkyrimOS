@@ -299,6 +299,12 @@ int cmd_kill(int argc, char **argv)
     return 0;
 }
 
+static void report_spawn_error(int fd, int error_number)
+{
+    ssize_t written = write(fd, &error_number, sizeof(error_number));
+    (void)written;
+}
+
 int cmd_spawn(int argc, char **argv)
 {
     if (argc < 2) {
