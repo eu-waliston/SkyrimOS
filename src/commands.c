@@ -173,21 +173,25 @@ int cmd_rm(int argc, char **argv)
     return failed;
 }
 
-int cmd_pwd(int, char **) {
+int cmd_pwd(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     char buf[SKYRIM_CWD_MAX];
     if (getcwd(buf, sizeof(buf))) printf("%s\n", buf);
     else                          printf("%s\n", skyrim_cwd);
     return 0;
 }
 
-int cmd_ps(int, char **) {
+int cmd_ps(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     printf(C_BOLD "  PID  COMM" C_RESET "\n");
     DIR *d = opendir("/proc");
     if (!d) { perror("ps"); return 1; }
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-        char path[256], comm[64] = "?";
+        char path[512], comm[64] = "?";
         snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
         FILE *f = fopen(path, "r");
         if (f) { if (fgets(comm, sizeof(comm), f)) comm[strcspn(comm, "\n")] = 0; fclose(f); }
@@ -197,7 +201,9 @@ int cmd_ps(int, char **) {
     return 0;
 }
 
-int cmd_free(int, char **) {
+int cmd_free(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) { perror("free"); return 1; }
     char line[256];
@@ -228,7 +234,9 @@ int cmd_df(int argc, char **argv) {
     return 0;
 }
 
-int cmd_date(int, char **) {
+int cmd_date(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
     char buf[64];
@@ -237,13 +245,17 @@ int cmd_date(int, char **) {
     return 0;
 }
 
-int cmd_whoami(int, char **) {
+int cmd_whoami(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     struct passwd *pw = getpwuid(getuid());
     printf("%s\n", pw ? pw->pw_name : "desconhecido");
     return 0;
 }
 
-int cmd_uname(int, char **) {
+int cmd_uname(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     struct utsname u;
     if (uname(&u) == 0)
         printf("%s %s %s %s %s\n",
@@ -325,18 +337,19 @@ int cmd_spawn(int argc, char **argv)
 
         if (setsid() < 0) {
             int saved = errno;
-            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            report_spawn_error(exec_pipe[1], saved);
             _exit(1);
         }
 
         pid_t daemon_pid = fork();
         if (daemon_pid < 0) {
             int saved = errno;
-            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            report_spawn_error(exec_pipe[1], saved);
             _exit(1);
         }
         if (daemon_pid > 0) {
-            (void)write(pid_pipe[1], &daemon_pid, sizeof(daemon_pid));
+            ssize_t pid_written = write(pid_pipe[1], &daemon_pid, sizeof(daemon_pid));
+            (void)pid_written;
             close(pid_pipe[1]);
             close(exec_pipe[1]);
             _exit(0);
@@ -359,21 +372,21 @@ int cmd_spawn(int argc, char **argv)
 
         if (chdir("/") != 0) {
             int saved = errno;
-            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            report_spawn_error(exec_pipe[1], saved);
             _exit(1);
         }
 
         int nullfd = open("/dev/null", O_RDWR);
         if (nullfd < 0) {
             int saved = errno;
-            (void)write(exec_pipe[1], &saved, sizeof(saved));
+            report_spawn_error(exec_pipe[1], saved);
             _exit(1);
         }
 
         for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
             if (dup2(nullfd, fd) < 0) {
                 int saved = errno;
-                (void)write(exec_pipe[1], &saved, sizeof(saved));
+                report_spawn_error(exec_pipe[1], saved);
                 _exit(1);
             }
         }
@@ -382,7 +395,7 @@ int cmd_spawn(int argc, char **argv)
 
         execvp(argv[1], &argv[1]);
         int saved = errno;
-        (void)write(exec_pipe[1], &saved, sizeof(saved));
+        report_spawn_error(exec_pipe[1], saved);
         _exit(127);
     }
 
@@ -426,11 +439,17 @@ int cmd_spawn(int argc, char **argv)
     return 0;
 }
 
-int cmd_clear(int, char **) { printf("\033[2J\033[H"); return 0; }
+int cmd_clear(int argc, char **argv) {
+    (void)argc;
+    (void)argv; printf("\033[2J\033[H"); return 0; }
 
-int cmd_exit(int, char **) { shell_should_exit = 1; return 0; }
+int cmd_exit(int argc, char **argv) {
+    (void)argc;
+    (void)argv; shell_should_exit = 1; return 0; }
 
-int cmd_help(int, char **) {
+int cmd_help(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
     printf(C_BOLD "\nSkyrim OS " C_YELLOW SKYRIM_VERSION C_RESET C_BOLD
            " — comandos disponíveis:" C_RESET "\n\n");
     for (int i = 0; i < command_count; i++)
